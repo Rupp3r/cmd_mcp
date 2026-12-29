@@ -1,0 +1,37 @@
+services:
+  cmd-mcp:
+    image: ghcr.io/rupp3r/cmd_mcp:latest
+    container_name: cmd-mcp
+    restart: unless-stopped
+    network_mode: "bridge"
+    dns: 8.8.8.8
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      MCP_AUTH_TOKEN: "${CMD_MCP_TOKEN:?Set CMD_MCP_TOKEN}"
+    volumes:
+      - /var/lib/cmd-mcp-maintenance:/host/maintenance:ro
+
+  cmd-mcp-tunnel:
+    image: ghcr.io/openai/tunnel-client:v0.0.23
+    container_name: cmd-mcp-tunnel
+    restart: unless-stopped
+    network_mode: "service:cmd-mcp"
+    depends_on:
+      - cmd-mcp
+    environment:
+      CONTROL_PLANE_TUNNEL_ID: "${CMD_TUNNEL_ID:?Set CMD_TUNNEL_ID}"
+      CONTROL_PLANE_API_KEY: "${OPENAI_TUNNEL_RUNTIME_KEY:?Set OPENAI_TUNNEL_RUNTIME_KEY}"
+      MCP_LOCAL_AUTH: "${CMD_MCP_TOKEN:?Set CMD_MCP_TOKEN}"
+      MCP_SERVER_URL: "http://127.0.0.1:3000/mcp"
+      MCP_EXTRA_HEADERS: "X-MCP-Token: env:MCP_LOCAL_AUTH"
+      MCP_DISCOVERY_EXTRA_HEADERS: "X-MCP-Token: env:MCP_LOCAL_AUTH"
+      MCP_OAUTH_DISCOVERY: "disabled"
+      MCP_STARTUP_WAIT_TIMEOUT: "60s"
+      HEALTH_LISTEN_ADDR: "127.0.0.1:0"

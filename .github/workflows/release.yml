@@ -1,0 +1,46 @@
+name: Test, build and release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+  packages: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests
+        run: python3 -m unittest -v test_host_helper.py
+      - name: Build image
+        run: docker build -t cmd-mcp:ci .
+      - name: MCP and host-helper integration smoke test
+        env:
+          MCP_AUTH_TOKEN: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        run: |
+          mkdir -p "$RUNNER_TEMP/cmd-mcp-test"
+          sudo chown root:root "$RUNNER_TEMP/cmd-mcp-test"
+          docker run -d --name cmd-host-ci --entrypoint python -v "$RUNNER_TEMP/cmd-mcp-test:/socket" cmd-mcp:ci /app/host_helper.py --socket /socket/maintenance.sock
+          docker run -d --name cmd-mcp-ci --network host -e MCP_AUTH_TOKEN -v "$RUNNER_TEMP/cmd-mcp-test:/host/maintenance:ro" cmd-mcp:ci
+          python3 smoke.py
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Publish image
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          VERSION="$(cat VERSION)"
+          docker tag cmd-mcp:ci "$IMAGE:latest"
+          docker tag cmd-mcp:ci "$IMAGE:$VERSION"
+          docker push "$IMAGE:latest"
+          docker push "$IMAGE:$VERSION"
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="$(cat VERSION)"
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release upload "$VERSION" host_helper.py compose.example.yaml --clobber
+          else
+            gh release create "$VERSION" host_helper.py compose.example.yaml --target "$GITHUB_SHA" --title "CMD MCP $VERSION" --notes "Scoped Linux filesystem diagnostics and repair, APT cleanup preview and approved purge. See README for setup and safety. GHCR image: ghcr.io/rupp3r/cmd_mcp:$VERSION."
+          fi
